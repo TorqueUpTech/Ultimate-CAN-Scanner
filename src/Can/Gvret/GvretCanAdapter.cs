@@ -35,15 +35,32 @@ public sealed class GvretCanAdapter : ICanAdapter
 
     public bool SupportsScheduler => false;
 
+    /// <summary>Serial rates offered per port: the GVRET/ESP32RET default, then the common fallback.</summary>
+    /// <remarks>
+    /// ESP32RET builds default to 1 Mbaud, but not every USB-serial bridge sustains it — some CP210x
+    /// links silently lose the host-to-device direction there and only work at 115200. Both are
+    /// listed so the working one can simply be picked.
+    /// </remarks>
+    private static readonly int[] SerialBauds = [1_000_000, 115_200];
+
     /// <summary>
-    /// GVRET candidates: each USB serial port, plus the common ESP32RET WiFi SoftAP endpoint. WiFi
-    /// discovery isn't broadcast, so the fixed 192.168.4.1:23 entry is offered for the SoftAP case.
+    /// GVRET candidates: each USB serial port (at each supported baud), plus the common ESP32RET
+    /// WiFi SoftAP endpoint. WiFi discovery isn't broadcast, so the fixed 192.168.4.1:23 entry is
+    /// offered for the SoftAP case.
     /// </summary>
     public static IReadOnlyList<CanDeviceInfo> EnumerateDevices()
     {
         var list = new List<CanDeviceInfo>();
         foreach (string port in SerialPort.GetPortNames().Distinct().OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
-            list.Add(new CanDeviceInfo(CanAdapterKind.Gvret, $"serial:{port}", "GVRET / ESP32RET (USB)", port));
+        {
+            foreach (int baud in SerialBauds)
+            {
+                // The default baud stays keyless so previously saved/!typed keys keep working.
+                string key = baud == SerialGvretLink.DefaultBaud ? $"serial:{port}" : $"serial:{port}@{baud}";
+                string rate = baud >= 1_000_000 ? $"{baud / 1_000_000} Mbaud" : $"{baud} baud";
+                list.Add(new CanDeviceInfo(CanAdapterKind.Gvret, key, "GVRET / ESP32RET (USB)", $"{port} @ {rate}"));
+            }
+        }
 
         list.Add(new CanDeviceInfo(CanAdapterKind.Gvret, "tcp:192.168.4.1:23", "GVRET / ESP32RET (WiFi)", "192.168.4.1:23"));
         return list;
@@ -62,12 +79,19 @@ public sealed class GvretCanAdapter : ICanAdapter
         {
             _link.Open();
 
-            // Switch to binary mode and probe with a KEEPALIVE; require the device to say something
-            // back (its keepalive reply, or bus traffic) so a wrong port fails loudly.
-            WriteRaw(GvretProtocol.EnterBinary());
-            WriteRaw(GvretProtocol.Keepalive());
-            if (!AwaitAnyResponse(750))
-                throw new IOException("No response from GVRET device (wrong port, or device not in GVRET mode).");
+            // Switch to binary mode and probe with a KEEPALIVE, requiring a genuinely GVRET-framed
+            // reply. Retry a few times: a device that just powered up (or was reset by the port
+            // opening) can miss the first switch byte while still booting, and would then sit in
+            // ASCII console mode delivering no frames at all.
+            bool inBinary = false;
+            for (int attempt = 0; attempt < 4 && !inBinary; attempt++)
+            {
+                WriteRaw(GvretProtocol.EnterBinary());
+                WriteRaw(GvretProtocol.Keepalive());
+                inBinary = AwaitGvretResponse(750);
+            }
+            if (!inBinary)
+                throw new IOException("No GVRET response (wrong port/baud, or device not in GVRET mode).");
 
             // Enable CAN0 at the selected rate, then start the RX pump.
             WriteRaw(GvretProtocol.SetupCanbus(bps, listenOnly));
@@ -87,11 +111,20 @@ public sealed class GvretCanAdapter : ICanAdapter
         }
     }
 
-    /// <summary>Parse a device key into a link: <c>serial:COM5</c> or <c>tcp:host:port</c>.</summary>
+    /// <summary>
+    /// Parse a device key into a link: <c>serial:COM5</c>, <c>serial:COM5@115200</c> (explicit baud;
+    /// omitted means <see cref="SerialGvretLink.DefaultBaud"/>) or <c>tcp:host:port</c>.
+    /// </summary>
     private static IGvretLink CreateLink(string key)
     {
         if (key.StartsWith("serial:", StringComparison.OrdinalIgnoreCase))
-            return new SerialGvretLink(key["serial:".Length..]);
+        {
+            string spec = key["serial:".Length..];
+            int at = spec.LastIndexOf('@');
+            if (at > 0 && int.TryParse(spec[(at + 1)..], out int baud) && baud > 0)
+                return new SerialGvretLink(spec[..at], baud);
+            return new SerialGvretLink(spec);
+        }
 
         if (key.StartsWith("tcp:", StringComparison.OrdinalIgnoreCase))
         {
@@ -106,14 +139,22 @@ public sealed class GvretCanAdapter : ICanAdapter
     }
 
     /// <summary>Read until any byte arrives (device is alive) or the timeout elapses.</summary>
-    private bool AwaitAnyResponse(int timeoutMs)
+    /// <summary>
+    /// Wait for a byte stream that is actually GVRET, i.e. contains the <see cref="GvretProtocol.Marker"/>.
+    /// Any-bytes-will-do is not enough: ESP32RET streams human-readable ASCII until it is switched
+    /// into binary mode, so a device that never got the switch would otherwise look "connected"
+    /// while never delivering a single frame.
+    /// </summary>
+    private bool AwaitGvretResponse(int timeoutMs)
     {
         var buf = new byte[256];
         var sw = Stopwatch.StartNew();
         while (sw.ElapsedMilliseconds < timeoutMs)
         {
-            if (_link!.Read(buf) > 0)
-                return true;
+            int n = _link!.Read(buf);
+            for (int i = 0; i < n; i++)
+                if (buf[i] == GvretProtocol.Marker)
+                    return true;
         }
         return false;
     }

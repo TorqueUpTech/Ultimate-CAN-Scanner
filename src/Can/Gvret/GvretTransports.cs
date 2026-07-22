@@ -18,14 +18,22 @@ public interface IGvretLink : IDisposable
     void Close();
 }
 
-/// <summary>GVRET over a USB virtual COM port (ESP32 CDC ignores the line rate).</summary>
+/// <summary>
+/// GVRET over a USB virtual COM port. A native-USB ESP32 (S3 CDC) ignores the line rate, but a
+/// USB-UART bridge (CP210x/FTDI) does not: the rate must match the firmware's <c>Serial.begin</c>,
+/// and some bridges cannot sustain the 1 Mbaud default — at which point the host-to-device
+/// direction can fail silently while the device still transmits fine. Hence the selectable baud.
+/// </summary>
 public sealed class SerialGvretLink : IGvretLink
 {
+    /// <summary>The rate GVRET/ESP32RET firmware uses unless it has been rebuilt for something else.</summary>
+    public const int DefaultBaud = 1_000_000;
+
     private readonly string _portName;
     private readonly int _baud;
     private SerialPort? _port;
 
-    public SerialGvretLink(string portName, int baud = 1_000_000)
+    public SerialGvretLink(string portName, int baud = DefaultBaud)
     {
         _portName = portName;
         _baud = baud;
@@ -36,7 +44,12 @@ public sealed class SerialGvretLink : IGvretLink
         _port = new SerialPort(_portName, _baud)
         {
             ReadTimeout = 150,
-            WriteTimeout = 500
+            WriteTimeout = 500,
+            // An ESP32 behind a USB-UART bridge wires DTR/RTS to EN/GPIO0, so asserting them on
+            // open REBOOTS the device. That silently breaks the handshake: the mode-switch byte is
+            // sent into a booting board and lost, leaving it in its ASCII console mode forever.
+            DtrEnable = false,
+            RtsEnable = false,
         };
         _port.Open();
     }
