@@ -461,14 +461,19 @@ public sealed class CanBusService : ICanAdapter
         try { _scheduler?.Reset(); } catch { /* best effort */ }
         try { _control?.StopLine(); } catch { /* best effort */ }
 
-        _scheduler?.Dispose();
-        _writer?.Dispose();
-        _reader?.Dispose();
-        _channel?.Dispose();
-        _control?.Dispose();
-        _bal?.Dispose();
-        _device?.Dispose();
-        _rxEvent?.Dispose();
+        // Every disposal is best-effort and independent: if the device was physically removed before
+        // Disconnect, the VCI objects talk to a dead port and throw (e.g. ICanScheduler.Dispose calls
+        // ResetScheduler -> "message to a disconnected communication port"). Swallow per-object so one
+        // failure can't abort the rest of the teardown or propagate out of a window-close handler.
+        static void Safe(Action dispose) { try { dispose(); } catch { /* device gone / already torn down */ } }
+        Safe(() => _scheduler?.Dispose());
+        Safe(() => _writer?.Dispose());
+        Safe(() => _reader?.Dispose());
+        Safe(() => _channel?.Dispose());
+        Safe(() => _control?.Dispose());
+        Safe(() => _bal?.Dispose());
+        Safe(() => _device?.Dispose());
+        Safe(() => _rxEvent?.Dispose());
 
         _scheduler = null;
         _writer = null;
