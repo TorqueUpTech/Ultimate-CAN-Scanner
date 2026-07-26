@@ -179,6 +179,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>Flat list of signals from the enabled CAN IDs, shown as live gauge cards.</summary>
     public ObservableCollection<LiveSignal> Gauges { get; } = [];
 
+    /// <summary>Every DBC signal, as selectable fields for the scope-view panel dropdowns.</summary>
+    public ObservableCollection<ScopeSignalOption> AvailableScopeSignals { get; } = [];
+
+    /// <summary>The scope view's strip-chart panels (each up to two signals). Fed live and on replay.</summary>
+    public ObservableCollection<ScopePanel> ScopePanels { get; } = [];
+
     /// <summary>
     /// Signals queued for multi-signal transmit. Entries sharing a CAN ID are packed
     /// into one frame; different IDs send as separate frames (and separate cyclic streams).
@@ -496,6 +502,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             SelectedDbcMessage = DbcMessages.FirstOrDefault();
 
             BuildCanIdGroups();
+            BuildScopeCatalog();
 
             Status = $"Loaded DBC '{DbcFileName}' ({_dbc.MessageCount} messages).";
         }
@@ -511,6 +518,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         DbcMessages.Clear();
         SelectedDbcMessage = null;
         BuildCanIdGroups();
+        BuildScopeCatalog();
         DbcFileName = "(no DBC loaded)";
         Status = "DBC cleared.";
     }
@@ -1368,6 +1376,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     {
         FlushPending();
         UpdateGauges();
+        UpdateScope();
         TcpStatus = _tcp.Running
             ? $"TCP {_tcp.BindAddress}:{_tcp.Port} — {_tcp.ClientCount} client(s)"
             : "TCP: off";
@@ -1433,6 +1442,63 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 if (sig.IsSelected && sig.IsVisible)
                     Gauges.Add(sig);
         }
+    }
+
+    // ---- Scope view (multi-panel live strip charts) ---------------------------
+
+    private double _scopeWindowSeconds = 30;
+
+    /// <summary>How many seconds of history the scope panels show (the rolling x-axis window).</summary>
+    public double ScopeWindowSeconds
+    {
+        get => _scopeWindowSeconds;
+        set => Set(ref _scopeWindowSeconds, value < 1 ? 1 : value);
+    }
+
+    /// <summary>Rebuild the selectable scope-signal catalog from the loaded DBC (or clear it). Existing
+    /// panels are cleared too, since their fields reference options from the previous catalog.</summary>
+    private void BuildScopeCatalog()
+    {
+        ScopePanels.Clear();
+        AvailableScopeSignals.Clear();
+        if (_dbc is null)
+            return;
+
+        foreach (var msg in _dbc.Messages)
+            foreach (var s in msg.Signals)
+                AvailableScopeSignals.Add(
+                    new ScopeSignalOption(msg.Id, msg.Name, s.Name, s.Unit, s.Minimum, s.Maximum));
+    }
+
+    /// <summary>Add an empty scope panel for the user to assign signals to.</summary>
+    public void AddScopePanel() => ScopePanels.Add(new ScopePanel());
+
+    /// <summary>Remove a scope panel.</summary>
+    public void RemoveScopePanel(ScopePanel panel) => ScopePanels.Remove(panel);
+
+    /// <summary>
+    /// Flush-tick feed: append the latest decoded value of each panel-assigned signal to its trace,
+    /// stamped with the frame's own time so the chart is consistent live and on replay. Uses
+    /// <c>_latestFrame</c> (populated for every arriving ID), so scope signals feed independently of
+    /// whether their CAN ID is enabled as a gauge.
+    /// </summary>
+    private void UpdateScope()
+    {
+        if (_dbc is null || ScopePanels.Count == 0)
+            return;
+
+        foreach (var panel in ScopePanels)
+            foreach (var trace in panel.Traces)
+            {
+                if (!_latestFrame.TryGetValue(trace.Option.MessageId, out var frame))
+                    continue;
+                foreach (var d in _dbc.DecodeSignals(frame))
+                    if (d.Signal == trace.Option.SignalName)
+                    {
+                        trace.Append(frame.TimeStamp, d.Value);
+                        break;
+                    }
+            }
     }
 
     /// <summary>
