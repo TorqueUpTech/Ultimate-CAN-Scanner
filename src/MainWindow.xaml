@@ -421,9 +421,12 @@
                     <TextBlock Text="Window (s):" VerticalAlignment="Center" Margin="0,0,4,0"/>
                     <TextBox Text="{Binding ScopeWindowSeconds, UpdateSourceTrigger=PropertyChanged}"
                              Width="48" VerticalAlignment="Center"/>
-                    <TextBlock Text="Add panels, then pick a signal for the left (orange) and right (blue) axis of each. Feeds live and on replay; needs a DBC loaded."
+                    <CheckBox Content="Limit to Live Gauges selection" IsChecked="{Binding LimitScopeToGauges}"
+                              VerticalAlignment="Center" Margin="12,0,0,0"
+                              ToolTip="List only the signals you've enabled+selected in the Live Gauges tab, so a big DBC's dropdown stays short. Untick for every DBC signal."/>
+                    <TextBlock Text="Pick a left (orange) and right (blue) signal per panel. Feeds live and on replay; needs a DBC loaded."
                                Foreground="#888" FontSize="11" TextWrapping="Wrap"
-                               VerticalAlignment="Center" Margin="12,0,0,0" MaxWidth="520"/>
+                               VerticalAlignment="Center" Margin="12,0,0,0" MaxWidth="460"/>
                 </WrapPanel>
 
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">

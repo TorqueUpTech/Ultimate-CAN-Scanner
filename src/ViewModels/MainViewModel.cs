@@ -1442,11 +1442,15 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 if (sig.IsSelected && sig.IsVisible)
                     Gauges.Add(sig);
         }
+
+        // The scope's field pool can be linked to the gauge selection — keep it in step.
+        RefreshScopeCatalog();
     }
 
     // ---- Scope view (multi-panel live strip charts) ---------------------------
 
     private double _scopeWindowSeconds = 30;
+    private bool _limitScopeToGauges = true;
 
     /// <summary>How many seconds of history the scope panels show (the rolling x-axis window).</summary>
     public double ScopeWindowSeconds
@@ -1455,19 +1459,73 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         set => Set(ref _scopeWindowSeconds, value < 1 ? 1 : value);
     }
 
-    /// <summary>Rebuild the selectable scope-signal catalog from the loaded DBC (or clear it). Existing
-    /// panels are cleared too, since their fields reference options from the previous catalog.</summary>
+    /// <summary>
+    /// When on (default), the scope's field dropdowns list only the signals enabled+selected in Live
+    /// Gauges — the practical way to graph from a hundreds-of-signal DBC. Off lists every DBC signal.
+    /// </summary>
+    public bool LimitScopeToGauges
+    {
+        get => _limitScopeToGauges;
+        set { if (Set(ref _limitScopeToGauges, value)) RefreshScopeCatalog(); }
+    }
+
+    /// <summary>Reset the scope for a (un)loaded DBC: drop panels (their fields reference the old
+    /// database) and rebuild the field catalog from scratch.</summary>
     private void BuildScopeCatalog()
     {
         ScopePanels.Clear();
         AvailableScopeSignals.Clear();
-        if (_dbc is null)
-            return;
+        RefreshScopeCatalog();
+    }
 
+    /// <summary>
+    /// Reconcile <see cref="AvailableScopeSignals"/> with the current field pool: every DBC signal, or —
+    /// when <see cref="LimitScopeToGauges"/> — only those enabled+selected in Live Gauges. Reconciles in
+    /// place (adds new, removes gone) rather than clearing, and never drops a signal a panel is currently
+    /// graphing, so existing panel selections and their live traces survive a pool change.
+    /// </summary>
+    private void RefreshScopeCatalog()
+    {
+        if (_dbc is null)
+        {
+            AvailableScopeSignals.Clear();
+            return;
+        }
+
+        // The allowed (messageId, signal) set when linked to the gauges; null means "all signals".
+        HashSet<(uint, string)>? allowed = null;
+        if (_limitScopeToGauges)
+        {
+            allowed = [];
+            foreach (var g in CanIdGroups)
+                if (g.IsEnabled)
+                    foreach (var s in g.Signals)
+                        if (s.IsSelected && s.IsVisible)
+                            allowed.Add((g.Id, s.SignalName));
+        }
+
+        var target = new List<ScopeSignalOption>();
         foreach (var msg in _dbc.Messages)
             foreach (var s in msg.Signals)
-                AvailableScopeSignals.Add(
-                    new ScopeSignalOption(msg.Id, msg.Name, s.Name, s.Unit, s.Minimum, s.Maximum));
+                if (allowed is null || allowed.Contains((msg.Id, s.Name)))
+                    target.Add(new ScopeSignalOption(msg.Id, msg.Name, s.Name, s.Unit, s.Minimum, s.Maximum));
+
+        var keep = target.Select(o => o.Key).ToHashSet();
+        // Pin signals a panel is currently graphing so they never vanish from the dropdown mid-use.
+        foreach (var p in ScopePanels)
+        {
+            if (p.SelectedA is { } a) keep.Add(a.Key);
+            if (p.SelectedB is { } b) keep.Add(b.Key);
+        }
+
+        for (int i = AvailableScopeSignals.Count - 1; i >= 0; i--)
+            if (!keep.Contains(AvailableScopeSignals[i].Key))
+                AvailableScopeSignals.RemoveAt(i);
+
+        var present = AvailableScopeSignals.Select(o => o.Key).ToHashSet();
+        foreach (var o in target)
+            if (present.Add(o.Key))
+                AvailableScopeSignals.Add(o);
     }
 
     /// <summary>Add an empty scope panel for the user to assign signals to.</summary>
