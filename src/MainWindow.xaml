@@ -8,6 +8,7 @@
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
         <conv:InverseBoolConverter x:Key="InverseBool"/>
+        <conv:NullToVisibilityConverter x:Key="NullToVis"/>
     </Window.Resources>
     <DockPanel Margin="8">
 
@@ -256,7 +257,7 @@
         </WrapPanel>
 
         <!-- Main content: live trace + graph, plus a live gauge dashboard -->
-        <TabControl>
+        <TabControl x:Name="MainTabs">
         <TabItem Header="Trace">
         <Grid>
             <Grid.RowDefinitions>
@@ -411,6 +412,98 @@
                     </ItemsControl>
                 </ScrollViewer>
             </Grid>
+        </TabItem>
+
+        <TabItem x:Name="ScopeTab" Header="Scope">
+            <DockPanel>
+                <WrapPanel DockPanel.Dock="Top" Margin="4,4,0,4" VerticalAlignment="Center">
+                    <Button Content="+ Add Panel" Click="OnAddScopePanel" Padding="8,2" Margin="0,0,8,0"/>
+                    <TextBlock Text="Window (s):" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                    <TextBox Text="{Binding ScopeWindowSeconds, UpdateSourceTrigger=PropertyChanged}"
+                             Width="48" VerticalAlignment="Center"/>
+                    <TextBlock Text="Add panels, then pick a signal for the left (orange) and right (blue) axis of each. Feeds live and on replay; needs a DBC loaded."
+                               Foreground="#888" FontSize="11" TextWrapping="Wrap"
+                               VerticalAlignment="Center" Margin="12,0,0,0" MaxWidth="520"/>
+                </WrapPanel>
+
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl x:Name="ScopeItems" ItemsSource="{Binding ScopePanels}" Margin="4">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Height="180" Margin="0,0,0,6" Padding="6" Background="#101418"
+                                        BorderBrush="#2A2F36" BorderThickness="1" CornerRadius="4">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="180"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="180"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- Left (A / orange) axis field + readout -->
+                                        <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                                            <ComboBox SelectedItem="{Binding SelectedA, Mode=TwoWay}"
+                                                      DisplayMemberPath="Label"
+                                                      ItemsSource="{Binding DataContext.AvailableScopeSignals,
+                                                                    RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            <StackPanel Margin="2,6,0,0"
+                                                        Visibility="{Binding TraceA, Converter={StaticResource NullToVis}}">
+                                                <DockPanel LastChildFill="True">
+                                                    <TextBlock Text="{Binding TraceA.Unit}" DockPanel.Dock="Right"
+                                                               VerticalAlignment="Bottom" Foreground="#8A929B" Margin="4,0,0,4"/>
+                                                    <TextBlock Text="{Binding TraceA.ValueText}" FontSize="26"
+                                                               FontWeight="Bold" Foreground="#FF8C1A"/>
+                                                </DockPanel>
+                                                <ProgressBar Minimum="0" Maximum="1"
+                                                             Value="{Binding TraceA.Fraction, Mode=OneWay}"
+                                                             Height="7" Margin="0,4,0,2"
+                                                             Foreground="#FF8C1A" Background="#2A2F36"/>
+                                                <DockPanel>
+                                                    <TextBlock Text="{Binding TraceA.MinText}" Foreground="#6B727A" FontSize="10"/>
+                                                    <TextBlock Text="{Binding TraceA.MaxText}" Foreground="#6B727A" FontSize="10"
+                                                               HorizontalAlignment="Right" DockPanel.Dock="Right"/>
+                                                </DockPanel>
+                                            </StackPanel>
+                                        </StackPanel>
+
+                                        <sp:WpfPlot Grid.Column="1"/>
+
+                                        <!-- Right (B / blue) axis field + readout, plus remove -->
+                                        <StackPanel Grid.Column="2" Margin="6,0,0,0">
+                                            <DockPanel>
+                                                <Button Content="✕" DockPanel.Dock="Right" Width="22" Margin="4,0,0,0"
+                                                        Click="OnRemoveScopePanel" Tag="{Binding}"
+                                                        ToolTip="Remove this panel"/>
+                                                <ComboBox SelectedItem="{Binding SelectedB, Mode=TwoWay}"
+                                                          DisplayMemberPath="Label"
+                                                          ItemsSource="{Binding DataContext.AvailableScopeSignals,
+                                                                        RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                            </DockPanel>
+                                            <StackPanel Margin="2,6,0,0"
+                                                        Visibility="{Binding TraceB, Converter={StaticResource NullToVis}}">
+                                                <DockPanel LastChildFill="True">
+                                                    <TextBlock Text="{Binding TraceB.Unit}" DockPanel.Dock="Right"
+                                                               VerticalAlignment="Bottom" Foreground="#8A929B" Margin="4,0,0,4"/>
+                                                    <TextBlock Text="{Binding TraceB.ValueText}" FontSize="26"
+                                                               FontWeight="Bold" Foreground="#1E90FF"/>
+                                                </DockPanel>
+                                                <ProgressBar Minimum="0" Maximum="1"
+                                                             Value="{Binding TraceB.Fraction, Mode=OneWay}"
+                                                             Height="7" Margin="0,4,0,2"
+                                                             Foreground="#1E90FF" Background="#2A2F36"/>
+                                                <DockPanel>
+                                                    <TextBlock Text="{Binding TraceB.MinText}" Foreground="#6B727A" FontSize="10"/>
+                                                    <TextBlock Text="{Binding TraceB.MaxText}" Foreground="#6B727A" FontSize="10"
+                                                               HorizontalAlignment="Right" DockPanel.Dock="Right"/>
+                                                </DockPanel>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
         </TabItem>
         </TabControl>
     </DockPanel>

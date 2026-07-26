@@ -1,5 +1,6 @@
 using System.Collections.Specialized;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
 using IxxatCanTool.ViewModels;
 using Microsoft.Win32;
@@ -15,6 +16,13 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _graphTimer;
     private PlaybackMode _currentMode = PlaybackMode.ReplayToGrid;
 
+    // Redraws the Scope tab's strip charts (~20 fps) while that tab is selected.
+    private readonly DispatcherTimer _scopeTimer;
+    // Reused scratch buffers for the rolling ring-buffer snapshot, so a redraw doesn't
+    // allocate the full-capacity arrays each frame (Scatter still gets its own exact-size copy).
+    private readonly double[] _scopeXs = new double[ScopeTrace.Capacity];
+    private readonly double[] _scopeYs = new double[ScopeTrace.Capacity];
+
     public MainWindow()
     {
         InitializeComponent();
@@ -23,6 +31,9 @@ public partial class MainWindow : Window
         _graphTimer = new DispatcherTimer(
             TimeSpan.FromMilliseconds(66), DispatcherPriority.Background, OnGraphTick, Dispatcher);
         _graphTimer.Stop();
+        _scopeTimer = new DispatcherTimer(
+            TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, OnScopeTick, Dispatcher);
+        _scopeTimer.Start(); // cheap no-op unless the Scope tab is selected and has panels
         _vm.Frames.CollectionChanged += OnFramesChanged;
         _vm.PropertyChanged += (_, e) =>
         {
@@ -319,6 +330,83 @@ public partial class MainWindow : Window
             else hi = mid;
         }
         return lo;
+    }
+
+    // ---- Scope view (multi-panel live strip charts) ----
+
+    private void OnAddScopePanel(object sender, RoutedEventArgs e) => _vm.AddScopePanel();
+
+    private void OnRemoveScopePanel(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: ScopePanel panel })
+            _vm.RemoveScopePanel(panel);
+    }
+
+    private void OnScopeTick(object? sender, EventArgs e)
+    {
+        // Only the selected Scope tab needs redrawing; skip the work otherwise.
+        if (MainTabs.SelectedItem != ScopeTab || _vm.ScopePanels.Count == 0)
+            return;
+
+        double window = _vm.ScopeWindowSeconds;
+        foreach (var (plot, panel) in EnumerateScopePlots())
+            RedrawScopePanel(plot, panel, window);
+    }
+
+    /// <summary>Pair each WpfPlot in the Scope ItemsControl with its ScopePanel (the plot's DataContext).</summary>
+    private IEnumerable<(ScottPlot.WPF.WpfPlot Plot, ScopePanel Panel)> EnumerateScopePlots()
+    {
+        foreach (var wp in FindDescendants<ScottPlot.WPF.WpfPlot>(ScopeItems))
+            if (wp.DataContext is ScopePanel panel)
+                yield return (wp, panel);
+    }
+
+    /// <summary>Draw a panel's traces: A on the left axis, B on the right, each on its own DBC scale,
+    /// with the x-axis pinned to a rolling <paramref name="window"/>-second window ending at "now".</summary>
+    private void RedrawScopePanel(ScottPlot.WPF.WpfPlot wp, ScopePanel panel, double window)
+    {
+        var plot = wp.Plot;
+        plot.Clear();
+
+        double? latest = null;
+        AddScopeTrace(plot, panel.TraceA, plot.Axes.Left, ref latest);
+        AddScopeTrace(plot, panel.TraceB, plot.Axes.Right, ref latest);
+
+        if (latest is double t)
+            plot.Axes.SetLimitsX(t - window, t);
+
+        wp.Refresh();
+    }
+
+    private void AddScopeTrace(ScottPlot.Plot plot, ScopeTrace? trace, ScottPlot.IYAxis yAxis, ref double? latest)
+    {
+        if (trace is null || trace.Count == 0)
+            return;
+
+        int n = trace.Snapshot(_scopeXs, _scopeYs);
+        var line = plot.Add.Scatter(_scopeXs[..n], _scopeYs[..n]); // range copy → Scatter owns its own array
+        line.Color = ScottPlot.Color.FromHex(trace.ColorHex);
+        line.MarkerSize = 0;
+        line.Axes.YAxis = yAxis;
+        plot.Axes.SetLimitsY(trace.AxisMin, trace.AxisMax, yAxis);
+
+        double lt = _scopeXs[n - 1];
+        if (latest is null || lt > latest)
+            latest = lt;
+    }
+
+    /// <summary>Depth-first walk yielding every descendant of type <typeparamref name="T"/>.</summary>
+    private static IEnumerable<T> FindDescendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+                yield return match;
+            foreach (var deep in FindDescendants<T>(child))
+                yield return deep;
+        }
     }
 
     // ---- Live gauges ----
