@@ -23,6 +23,8 @@ public sealed class TraceLogger : IDisposable
     private readonly object _sync = new();
     private StreamWriter? _writer;
     private Timer? _flushTimer;
+    // Last timestamp written, to keep the trace column monotonic (see Log).
+    private double _lastTs;
 
     public bool IsLogging
     {
@@ -41,6 +43,7 @@ public sealed class TraceLogger : IDisposable
             _writer = new StreamWriter(stream, Encoding.UTF8);
             _writer.WriteLine("Time(s),Dir,ID,Type,DLC,Data");
             CurrentPath = path;
+            _lastTs = 0;
             _flushTimer = new Timer(_ => FlushSafe(), null, FlushIntervalMs, FlushIntervalMs);
         }
     }
@@ -76,8 +79,16 @@ public sealed class TraceLogger : IDisposable
                 ? $"{frame.Identifier:X8}x"
                 : $"{frame.Identifier:X3}";
 
+            // Keep the Time column monotonic. Some frames arrive without a hardware timestamp
+            // (TCP-bridged frames carry none, so they surface as 0.0) interleaved with live frames;
+            // writing a stray 0 among real timestamps produces a non-monotonic trace that makes paced
+            // replay compute a giant inter-frame delay and stall. Clamp any missing/backwards timestamp
+            // to the last one written, so a mixed-source capture still replays cleanly.
+            double ts = frame.TimeStamp < _lastTs ? _lastTs : frame.TimeStamp;
+            _lastTs = ts;
+
             _writer.WriteLine(string.Join(',',
-                frame.TimeStamp.ToString("F6", CultureInfo.InvariantCulture),
+                ts.ToString("F6", CultureInfo.InvariantCulture),
                 frame.Direction,
                 idText,
                 frame.IsRemote ? "RTR" : "DATA",
