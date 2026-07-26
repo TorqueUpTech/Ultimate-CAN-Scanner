@@ -37,6 +37,11 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private const int MaxRows = 5000;
     private const int MaxRowsPerFlush = 2000;
     private const uint IdMask = CanFrame.IdentifierMask;
+    // Largest inter-frame wait a paced replay will honour. A bigger apparent gap is treated as a
+    // timestamp glitch or session boundary (some logs carry stray zero-timestamp frames, so a real
+    // frame right after one computes a delta of the whole capture time) and is skipped rather than
+    // parking playback for minutes.
+    private const double MaxReplayGapSeconds = 5.0;
     // A gauge is "stale" once its CAN ID hasn't been seen for this long (blanked only if opted in).
     private const long StaleGaugeMs = 1500;
 
@@ -1129,8 +1134,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                     var frame = frames[i];
                     if (paced)
                     {
+                        // Honour the real inter-frame timing, but only within a sane band: a negative
+                        // delta (out-of-order / reset timestamp) or one larger than MaxReplayGapSeconds
+                        // (a stray zero-timestamp frame, or a genuine session boundary) is skipped so a
+                        // single bad delta can't freeze the whole replay.
                         double dt = (frame.TimeStamp - prevTs) / speed;
-                        if (dt > 0.0005)
+                        if (dt > 0.0005 && dt <= MaxReplayGapSeconds)
                             await Task.Delay(TimeSpan.FromSeconds(dt), ct);
                     }
                     prevTs = frame.TimeStamp;
