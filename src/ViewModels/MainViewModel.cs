@@ -1511,6 +1511,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                     foreach (var s in g.Signals)
                         if (s.IsSelected && s.IsVisible)
                             allowed.Add((g.Id, s.SignalName));
+            // No gauges selected yet ⇒ don't hide everything (that reads as "the scope is broken").
+            // The filter only kicks in once there is an actual gauge selection to narrow to.
+            if (allowed.Count == 0)
+                allowed = null;
         }
 
         var target = new List<ScopeSignalOption>();
