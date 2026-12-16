@@ -38,6 +38,28 @@ device (the firmware SavvyCAN talks to) over USB serial or WiFi.
 - **Graph view**: a **Graph** toggle plots decoded signals from the loaded log on a time axis
   (ScottPlot, pan/zoom/autoscale). Pick signals from the checklist; needs a DBC loaded to turn
   frames into numeric signals
+- **ECU PIDs (broadcast CAN + EFILive user DMA PIDs)**: one channel list with two sources. **CAN** rows are
+  the ECM's broadcast signals decoded with a DBC (default `G:\My Drive\DBC-Files\GMW3119-PPEI25.dbc`, **DBC...**
+  to change); they are logged passively, so a CAN-only log sends nothing to the ECU. **My usual** ticks the
+  broadcast equivalents of a typical EFILive E38 log (RPM, ECT, IAT, MAP, throttle, pedal, VSS, oil pressure,
+  volts, torque, trans temp/gear, fuel level, AEM/dual wideband) under both the VZ-era and Global-A names;
+  channels the car never sends keep their graph hidden and are left out of the CSV. Ticks, DBC and OS are
+  remembered in `%AppData%\UltimateCanScanner\ecu-pids.json`. **ECU** rows are the module's factory PIDs, read
+  from the installed EFILive PID map (`EFILive\V8\Config\<ctrl>.pmm`, EFILive's chained byte cipher, decrypted at
+  load; descriptions from `Documents\Pid Descriptions\<ctrl>_Desc.txt`): SAE mode `$01` PIDs (RPM `$0C` ...) and GM
+  enhanced `$22` DIDs (KNKRET `$12D9`, AIRPERSEC `$12E0`, INJPWB1 `$12C3` ...), with scaling, signedness and
+  packet bit fields (BRKR `$1124` -> BPSW bit 2). They ride the same `$2C`/`$AA` stream as the user PIDs (no `$2D`
+  needed); each is read once at Start and any the ECU refuses is skipped and named. "My usual" also ticks the
+  non-broadcast log channels (spark, knock, fuel trims, EQ ratio, airflow, injector pulse). EFILive's state-encoded
+  enums are not in the decryptable map, so those PIDs show the raw number. **USER** rows: the tab reads EFILive's own user-PID files
+  (`Documents\EFILive\V8\User Defined PIDs\E38.ini` / `E40.ini` / `T43.ini` + `SED.ini`), lists every
+  PID that has a RAM address for the chosen OS (**Detect** asks the module, `$1A C1`), and logs the ticked
+  ones live, one strip chart per PID, with **Save CSV**. It logs the way EFILive does DMA PIDs: `$2D`
+  DefinePidByAddress maps each address to a dynamic PID `$FExx`, `$2C` packs them into DPIDs (up to 5 x 7
+  bytes), and `$AA` schedules them so the module streams UUDT frames (ECM 0x5E8, TCM 0x5EA) on its own;
+  if streaming is refused it polls `$22` instead. Tester-present (`0x101 FE 01 3E`) runs while logging, and
+  Stop sends `$AA 00` + `$20`. SED enums show as text; PKT sub-PIDs are decoded from their parent's bits.
+  Needs a connected adapter at 500 kbit/s, not listen-only
 - **Live Gauges**: a **Live Gauges** tab turns decoded signals into human-friendly gauge cards
   (big value + unit + a bar scaled to the DBC min/max) that update in real time from the live
   bus *or* from playback. Tick each CAN ID to watch its signals, then **untick individual
@@ -93,6 +115,10 @@ dotnet run --project src\IxxatCanTool.csproj -c Release
 | `src/ViewModels/LiveSignal.cs` | One live gauge: latest value + DBC/observed range for the bar, plus a per-signal `IsSelected` pick. |
 | `src/ViewModels/LiveMessageGroup.cs` | A CAN ID (DBC message) that can be enabled to show its gauges. |
 | `src/ViewModels/TxSignalEntry.cs` | One queued signal (message + signal + editable value) in the multi-signal TX list. |
+| `src/Diag/EfiLivePidFile.cs` | Parses EFILive user-PID INI files ([Dma], [Dma_OS], [Dma_Addr]) + SED.ini into a `PidCatalog`. |
+| `src/Diag/PidValue.cs` | Raw bytes -> engineering value (UNM/SNM/FLT scaling, invert flag, sub-PID bit ranges, SED text). |
+| `src/Diag/GmlanDmaLogger.cs` | GMLAN DMA logging session: `$2D`/`$2C`/`$AA` streaming with `$22` poll fallback, minimal ISO-TP. |
+| `src/ViewModels/EcuPidViewModel.cs` + `src/Controls/EcuPidView.xaml` | The ECU PIDs tab (PID list, run controls, strip charts, CSV). |
 | `src/MainWindow.xaml` | WPF UI (Trace tab + Live Gauges tab). |
 
 ## Notes / next steps

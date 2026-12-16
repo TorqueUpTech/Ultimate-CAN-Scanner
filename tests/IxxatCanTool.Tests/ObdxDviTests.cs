@@ -47,6 +47,23 @@ public class ObdxDviTests
         Assert.False(p.TryRead(out _));
     }
 
+    [Theory]
+    [InlineData(0x18FEF100u, true)] // J1939-style large ID -> extended
+    [InlineData(0x800u, true)]      // first value that can't be an 11-bit ID
+    [InlineData(0x7FFu, false)]     // largest 11-bit ID -> standard
+    [InlineData(0x180u, false)]     // the blind spot: a 29-bit bus with a low ID reads as standard
+    public void Auto_extended_is_a_magnitude_guess(uint id, bool expectedExtended)
+    {
+        // The OBDX DVI frame carries only the 4-byte ID (manual 3.4) with no IDE bit, so the
+        // decoder can only guess width from magnitude. This locks that documented behaviour and
+        // the 0x180 case that the ObdxRxIdWidth override exists to correct.
+        var body = new byte[] { (byte)(id >> 24), (byte)(id >> 16), (byte)(id >> 8), (byte)id, 0x11, 0x22 };
+        var m = new DviMessage(0x08, body);
+        Assert.True(ObdxDvi.TryParseCanRx(m, out uint parsed, out bool ext, out _));
+        Assert.Equal(id, parsed);
+        Assert.Equal(expectedExtended, ext);
+    }
+
     [Fact]
     public void Parser_reads_large_frame_with_16bit_length()
     {

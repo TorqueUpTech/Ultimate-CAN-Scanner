@@ -5,6 +5,24 @@ using System.IO.Ports;
 namespace IxxatCanTool.Can.Obdx;
 
 /// <summary>
+/// How the OBDX RX path decides whether a received frame is 11- or 29-bit. The OBDX DVI protocol
+/// delivers a received CAN ID as a bare 4-byte value with no IDE/frame-type indicator (manual
+/// §3.4), and offers no receive-format setting to add one (§3.9) — so a 29-bit frame whose ID is
+/// numerically small (&lt;= 0x7FF) is indistinguishable from an 11-bit frame. <see cref="Auto"/>
+/// guesses from magnitude (correct for J1939-style large IDs); the forced modes let the user tell
+/// the tool the bus width when they already know it (e.g. an all-29-bit device broadcasting low IDs).
+/// </summary>
+public enum ObdxRxIdWidth
+{
+    /// <summary>Infer from the ID value: extended when &gt; 0x7FF, else standard. Blind for small 29-bit IDs.</summary>
+    Auto,
+    /// <summary>Treat every received frame as 29-bit (extended), whatever the ID value.</summary>
+    Force29Bit,
+    /// <summary>Treat every received frame as 11-bit (standard), whatever the ID value.</summary>
+    Force11Bit
+}
+
+/// <summary>
 /// <see cref="ICanAdapter"/> backed by an OBDX Pro scantool over the DVI byte protocol
 /// (<see cref="ObdxDvi"/>). On connect it performs the ELM→DVI handshake, puts the tool into
 /// raw HS-CAN monitor + faithful-TX mode (<see cref="ObdxDvi.RawCanInit"/>), then pumps the
@@ -42,6 +60,14 @@ public sealed class ObdxCanAdapter : ICanAdapter
     // The tool filters in its own CAN controller on every transport. It matters most on BLE/WiFi,
     // where the whole bus does not fit down the link, but it is offered everywhere.
     public bool SupportsDeviceFilter => true;
+
+    /// <summary>
+    /// How received frames are classified as 11- vs 29-bit. Defaults to <see cref="ObdxRxIdWidth.Auto"/>
+    /// (magnitude guess). Set to <see cref="ObdxRxIdWidth.Force29Bit"/> when logging an all-29-bit bus
+    /// that uses low ID values, which the OBDX firmware otherwise reports indistinguishably from 11-bit.
+    /// Read on each received frame, so it may be changed live.
+    /// </summary>
+    public ObdxRxIdWidth RxIdWidth { get; set; } = ObdxRxIdWidth.Auto;
 
     /// <summary>
     /// Translate <paramref name="filter"/> into hardware acceptance filters and apply them: folded into
@@ -257,6 +283,14 @@ public sealed class ObdxCanAdapter : ICanAdapter
 
         if (ObdxDvi.TryParseCanRx(msg, out uint id, out bool extended, out byte[] data))
         {
+            // The firmware can't tell us the frame width, so honour the user's override when set;
+            // Auto keeps the magnitude guess TryParseCanRx returned.
+            extended = RxIdWidth switch
+            {
+                ObdxRxIdWidth.Force29Bit => true,
+                ObdxRxIdWidth.Force11Bit => false,
+                _ => extended
+            };
             FrameReceived?.Invoke(new CanFrame
             {
                 TimeStamp = _clock.Elapsed.TotalSeconds,

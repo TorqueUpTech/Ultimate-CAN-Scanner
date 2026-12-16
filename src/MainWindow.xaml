@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:sp="clr-namespace:ScottPlot.WPF;assembly=ScottPlot.WPF"
         xmlns:conv="clr-namespace:IxxatCanTool.Converters"
+        xmlns:kp="clr-namespace:IxxatCanTool.Controls"
         Title="Ultimate CAN Scanner" Height="640" Width="1040"
         WindowStartupLocation="CenterScreen">
     <Window.Resources>
@@ -38,6 +39,14 @@
                 <CheckBox Content="Listen-only" VerticalAlignment="Center" Margin="0,0,12,0"
                           IsChecked="{Binding ListenOnly}"
                           IsEnabled="{Binding IsDisconnected}"/>
+
+                <TextBlock Text="RX width:" VerticalAlignment="Center" Margin="0,0,4,0"
+                           Visibility="{Binding IsObdxAdapter, Converter={StaticResource BoolToVis}}"/>
+                <ComboBox x:Name="ObdxRxWidthCombo" Width="110" Margin="0,0,12,0"
+                          Visibility="{Binding IsObdxAdapter, Converter={StaticResource BoolToVis}}"
+                          ItemsSource="{Binding ObdxRxIdWidths}"
+                          SelectedItem="{Binding ObdxRxIdWidth}"
+                          ToolTip="OBDX can't report 11- vs 29-bit on receive. Auto guesses from the ID (extended when &gt; 0x7FF); Force 29-bit tags every received frame as extended for an all-29-bit bus with low IDs."/>
 
                 <Button Content="Connect" Width="84" Margin="0,0,6,0"
                         Click="OnConnect" IsEnabled="{Binding CanConnect}"/>
@@ -177,6 +186,8 @@
             <WrapPanel VerticalAlignment="Center">
                 <TextBlock Text="PLAYBACK —" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <Button Content="Open Log…" Width="92" Margin="0,0,8,0" Click="OnOpenLog"/>
+                <Button Content="Haltech Sample…" Width="118" Margin="0,0,8,0" Click="OnGenerateHaltechSample"
+                        ToolTip="Generate a 60 s Haltech drive-cycle trace and load it for playback"/>
                 <TextBlock Text="{Binding LogFileName}" VerticalAlignment="Center"
                            Foreground="#555" Margin="0,0,12,0"/>
 
@@ -507,6 +518,18 @@
                     </ItemsControl>
                 </ScrollViewer>
             </DockPanel>
+        </TabItem>
+
+        <TabItem Header="ECU PIDs">
+            <kp:EcuPidView x:Name="EcuPidPanel"/>
+        </TabItem>
+
+        <TabItem Header="Keypad Config">
+            <kp:KeypadConfigView x:Name="KeypadPanel"/>
+        </TabItem>
+
+        <TabItem Header="Keypad Output">
+            <kp:KeypadOutputView x:Name="KeypadOutputPanel"/>
         </TabItem>
         </TabControl>
     </DockPanel>

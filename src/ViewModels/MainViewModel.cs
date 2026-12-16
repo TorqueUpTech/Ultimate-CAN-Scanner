@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Windows.Threading;
 using System.IO;
 using IxxatCanTool.Can;
+using IxxatCanTool.Can.Obdx;
 using IxxatCanTool.Decoding;
 using IxxatCanTool.Logging;
 using IxxatCanTool.Tcp;
@@ -47,6 +48,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     private ICanAdapter _bus;
     private CanAdapterKind _busKind = CanAdapterKind.IxxatVci;
+
+    /// <summary>The current adapter (swapped when the adapter kind changes). The Keypad Config
+    /// panel reads it through a provider so it always uses the live bus.</summary>
+    public ICanAdapter Bus => _bus;
     private readonly TraceLogger _logger = new();
     private readonly TcpFrameServer _tcp = new();
     private readonly Dispatcher _dispatcher;
@@ -60,6 +65,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private CanAdapterKind _selectedAdapterKind = CanAdapterKind.IxxatVci;
     private CanBitRate _selectedBitRate = CanBitRate.Br500kBit;
     private bool _listenOnly;
+    private ObdxRxIdWidth _obdxRxIdWidth = AppSettings.Current.ObdxRxIdWidth;
     private bool _isConnected;
     private bool _isBusy;
     private bool _autoScroll = true;
@@ -159,6 +165,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _dispatcher = dispatcher;
         _bus = CanAdapters.Create(_busKind);
         AttachBus(_bus);
+        ApplyObdxOptions();
         _tcp.Log += msg => _dispatcher.BeginInvoke(() => Status = msg);
         // Inbound TCP frames flow through the same RX path as an adapter (grid, gauges, log).
         _tcp.FrameReceived += OnFrameReceived;
@@ -214,8 +221,40 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             if (!IsConnected)
                 EnsureBusKind();
             OnPropertyChanged(nameof(DeviceFilterSupported));
+            OnPropertyChanged(nameof(IsObdxAdapter));
             RefreshDevices();
         }
+    }
+
+    /// <summary>True when the OBDX backend is selected — gates the OBDX-only RX-width control.</summary>
+    public bool IsObdxAdapter => _selectedAdapterKind == CanAdapterKind.Obdx;
+
+    /// <summary>Choices for the OBDX receive-width picker.</summary>
+    public IReadOnlyList<ObdxRxIdWidth> ObdxRxIdWidths { get; } = Enum.GetValues<ObdxRxIdWidth>();
+
+    /// <summary>
+    /// OBDX 11/29-bit receive classification. Persisted, and pushed live to the adapter so a change
+    /// takes effect on the next received frame without reconnecting. The OBDX firmware can't report
+    /// frame width, so this is how the user tells the tool an all-29-bit bus that uses low IDs.
+    /// </summary>
+    public ObdxRxIdWidth ObdxRxIdWidth
+    {
+        get => _obdxRxIdWidth;
+        set
+        {
+            if (!Set(ref _obdxRxIdWidth, value))
+                return;
+            ApplyObdxOptions();
+            AppSettings.Current.ObdxRxIdWidth = value;
+            AppSettings.Current.Save();
+        }
+    }
+
+    /// <summary>Push OBDX-specific preferences onto the live adapter when it is an OBDX backend.</summary>
+    private void ApplyObdxOptions()
+    {
+        if (_bus is Can.Obdx.ObdxCanAdapter obdx)
+            obdx.RxIdWidth = _obdxRxIdWidth;
     }
 
     public CanDeviceInfo? SelectedDevice
@@ -611,6 +650,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _bus.Dispose();
         _bus = CanAdapters.Create(_busKind = _selectedAdapterKind);
         AttachBus(_bus);
+        ApplyObdxOptions();
     }
 
     public void Disconnect()

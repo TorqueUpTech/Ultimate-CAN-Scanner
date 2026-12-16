@@ -2,6 +2,7 @@ using System.Collections.Specialized;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
+using IxxatCanTool.Logging;
 using IxxatCanTool.ViewModels;
 using Microsoft.Win32;
 
@@ -28,6 +29,9 @@ public partial class MainWindow : Window
         InitializeComponent();
         _vm = new MainViewModel(Dispatcher);
         DataContext = _vm;
+        KeypadPanel.Initialize(() => _vm.Bus);         // Keypad Config tab -> live adapter provider
+        KeypadOutputPanel.Initialize(() => _vm.Bus);   // Keypad Output tab -> live adapter provider
+        EcuPidPanel.Initialize(() => _vm.Bus);         // ECU PIDs tab (EFILive user DMA PIDs) -> live adapter
         _graphTimer = new DispatcherTimer(
             TimeSpan.FromMilliseconds(66), DispatcherPriority.Background, OnGraphTick, Dispatcher);
         _graphTimer.Stop();
@@ -44,7 +48,7 @@ public partial class MainWindow : Window
             else if (e.PropertyName == nameof(MainViewModel.IsTcpServerRunning))
                 Dispatcher.Invoke(() => TcpServerButton.IsChecked = _vm.IsTcpServerRunning);
         };
-        Closed += (_, _) => _vm.Dispose();
+        Closed += (_, _) => { EcuPidPanel.Shutdown(); _vm.Dispose(); };
     }
 
     private void UpdateRepeatUi()
@@ -206,6 +210,34 @@ public partial class MainWindow : Window
             if (GraphToggle.IsChecked == true)
                 RefreshGraph(); // new file → fresh (unselected) signal list
         }
+    }
+
+    private void OnGenerateHaltechSample(object sender, RoutedEventArgs e)
+    {
+        var dlg = new SaveFileDialog
+        {
+            Title = "Generate Haltech sample trace",
+            Filter = "CSV trace (*.csv)|*.csv|All files (*.*)|*.*",
+            FileName = "haltech_drive_cycle.csv"
+        };
+        if (dlg.ShowDialog() != true)
+            return;
+
+        try
+        {
+            HaltechSampleGenerator.Write(dlg.FileName);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Could not write sample trace:\n{ex.Message}",
+                "Haltech Sample", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        // Load it straight in so it's ready to Play (pick a replay mode + press Play).
+        _vm.LoadLog(dlg.FileName);
+        if (GraphToggle.IsChecked == true)
+            RefreshGraph();
     }
 
     private void OnPlay(object sender, RoutedEventArgs e)
