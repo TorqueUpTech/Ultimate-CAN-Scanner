@@ -7,7 +7,9 @@ namespace IxxatCanTool.Logging;
 
 /// <summary>
 /// Reads a captured CAN trace back into <see cref="CanFrame"/> records for
-/// playback. Auto-detects the layout from the first row:
+/// playback. Auto-detects the layout from its header row, which may follow banner /
+/// metadata / blank lines (e.g. an IXXAT MiniLog "Start Time" line) — up to
+/// <see cref="HeaderScanLines"/> leading lines are searched:
 ///
 /// <list type="bullet">
 /// <item>The <c>Time(s),Dir,ID,Type,DLC,Data</c> header (written by
@@ -31,41 +33,81 @@ public static class LogFile
     private static readonly string[] CanTraceHeader =
         ["time(s)", "dir", "id", "type", "dlc", "data"];
 
+    /// <summary>
+    /// How many leading lines are searched for a CAN-Tool / canAnalyser header. IXXAT
+    /// MiniLog exports put a "Start Time ..." banner (and blank lines) ahead of the
+    /// header row; a few lines is typical, 50 is generous.
+    /// </summary>
+    private const int HeaderScanLines = 50;
+
+    private enum Layout { CanTrace, CanAnalyser, Legacy }
+
     /// <summary>Read all parseable frames from <paramref name="path"/>.</summary>
     public static IReadOnlyList<CanFrame> Read(string path)
     {
+        // StreamReader strips the UTF-8 BOM CAN-Tool writes, so the header matches.
         using var reader = new StreamReader(path);
 
-        string? first = reader.ReadLine();
-        if (first is null)
-            return [];
-
-        var firstCols = SplitCsv(first);
-        bool canTrace = firstCols.Length >= 6
-            && firstCols.Take(6)
-                        .Select(c => c.Trim().ToLowerInvariant())
-                        .SequenceEqual(CanTraceHeader);
-        bool canAnalyser = !canTrace && IsCanAnalyserHeader(firstCols);
-
-        var frames = new List<CanFrame>();
-
-        // Only the legacy format is header-less, so its first line is real data.
-        if (!canTrace && !canAnalyser)
-            TryAdd(frames, ParseLegacy(firstCols));
-
-        for (string? line = reader.ReadLine(); line is not null; line = reader.ReadLine())
+        // Buffer the leading lines and look for a header among them. Banner/metadata
+        // lines before the header are skipped. The search stops at the first line that
+        // already parses as a legacy GM frame: that format is header-less, so its data
+        // starts on line 1 and nothing after it can be a header.
+        var lead = new List<string>();
+        Layout layout = Layout.Legacy;
+        int dataStart = 0;
+        for (string? line; lead.Count < HeaderScanLines && (line = reader.ReadLine()) is not null;)
         {
+            lead.Add(line);
             if (line.Length == 0)
                 continue;
             var cols = SplitCsv(line);
-            CanFrame? frame = canTrace ? ParseCanTrace(cols)
-                            : canAnalyser ? ParseCanAnalyser(cols)
-                            : ParseLegacy(cols);
-            TryAdd(frames, frame);
+            if (IsCanTraceHeader(cols))
+            {
+                layout = Layout.CanTrace;
+                dataStart = lead.Count;
+                break;
+            }
+            if (IsCanAnalyserHeader(cols))
+            {
+                layout = Layout.CanAnalyser;
+                dataStart = lead.Count;
+                break;
+            }
+            if (ParseLegacy(cols) is not null)
+                break;
         }
+
+        var frames = new List<CanFrame>();
+
+        // Legacy: every buffered line is a candidate (dataStart stays 0); unparseable
+        // lines simply drop out, as they always have.
+        for (int i = dataStart; i < lead.Count; i++)
+            TryAdd(frames, ParseLine(lead[i], layout));
+
+        for (string? line = reader.ReadLine(); line is not null; line = reader.ReadLine())
+            TryAdd(frames, ParseLine(line, layout));
 
         return frames;
     }
+
+    private static CanFrame? ParseLine(string line, Layout layout)
+    {
+        if (line.Length == 0)
+            return null;
+        var cols = SplitCsv(line);
+        return layout switch
+        {
+            Layout.CanTrace => ParseCanTrace(cols),
+            Layout.CanAnalyser => ParseCanAnalyser(cols),
+            _ => ParseLegacy(cols),
+        };
+    }
+
+    private static bool IsCanTraceHeader(string[] cols) =>
+        cols.Length >= 6
+        && cols.Take(6)
+               .Select(c => c.Trim().ToLowerInvariant())
+               .SequenceEqual(CanTraceHeader);
 
     private static void TryAdd(List<CanFrame> frames, CanFrame? frame)
     {

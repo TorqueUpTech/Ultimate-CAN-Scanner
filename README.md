@@ -227,7 +227,10 @@ dotnet run --project src\IxxatCanTool.csproj -c Release
   selects the canAnalyser parser — fields are double-quoted and the "No" counter
   carries a thousands-separator comma, both handled by the quote-aware CSV split;
   anything else falls back to the legacy GM format (`HH:MM:SS` timestamp +
-  space-separated hex). Pacing uses inter-frame
+  space-separated hex). Banner / metadata / blank lines before the header row (e.g.
+  the `Start Time` line an IXXAT MiniLog export puts first) are skipped — the first 50
+  lines are searched for a header, stopping early at the first legacy GM data row.
+  Pacing uses inter-frame
   timestamp deltas divided by the speed multiplier; `Task.Delay` resolution (~15 ms
   on Windows) means very tight traces play back slightly coarser than recorded. The
   **Loop** toggle repeats a paced run from the first frame until Stop (loops run
